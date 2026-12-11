@@ -307,7 +307,7 @@ set run_de(library_files) [list "/pdk/db/stdcell.db"]
 | `black_boxes` | black-box 模块 |
 | `library_files` | 当前工具使用的库文件 |
 | `sdc_file` | 当前设计 SDC |
-| `waiver_file` | SpyGlass waiver |
+| `waiver_file` | SpyGlass waiver 路径，优先选用 `<design>.awl`，其次为 `<design>.swl`，均缺失时为空 |
 | `custom_policy_file` | SpyGlass custom policy |
 | `constraint_post_tcl` | DC post-SDC hook |
 | `dont_touch_tcl` | DC dont-touch hook |
