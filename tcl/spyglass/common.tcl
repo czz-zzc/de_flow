@@ -76,8 +76,9 @@ proc run_de_spyglass::run {kind goals} {
     current_methodology $env(SPYGLASS_HOME)/GuideWare/latest/block/rtl_handoff
     run_de::optional_source $run_de(custom_policy_file) "custom policy"
 
-    if {$run_de(waiver_file) ne ""} {
-        read_file -type awl $run_de(waiver_file)
+    switch -- [file extension $run_de(waiver_file)] {
+        .awl { read_file -type awl $run_de(waiver_file) }
+        .swl { read_file -type waiver $run_de(waiver_file) }
     }
 
     foreach goal $goals {
