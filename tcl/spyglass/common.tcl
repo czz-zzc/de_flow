@@ -70,16 +70,17 @@ proc run_de_spyglass::run {kind goals} {
     }
 
     set_option top $run_de(design)
+    # Read project-wide waivers before selecting the first goal.
+    switch -- [file extension $run_de(waiver_file)] {
+        .awl { read_file -type awl $run_de(waiver_file) }
+        .swl { read_file -type waiver $run_de(waiver_file) }
+    }
+
     current_goal Design_Read -top $run_de(design)
     link_design -force
 
     current_methodology $env(SPYGLASS_HOME)/GuideWare/latest/block/rtl_handoff
     run_de::optional_source $run_de(custom_policy_file) "custom policy"
-
-    switch -- [file extension $run_de(waiver_file)] {
-        .awl { read_file -type awl $run_de(waiver_file) }
-        .swl { read_file -type waiver $run_de(waiver_file) }
-    }
 
     foreach goal $goals {
         puts "Running goal: $goal"
