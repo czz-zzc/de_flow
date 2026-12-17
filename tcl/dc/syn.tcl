@@ -26,16 +26,19 @@ set_app_var bus_multiple_separator_style "_AND_"
 set_app_var bus_multiple_name_separator_style "_MB_"
 set_app_var verilogout_no_tri true
 
-# DesignWare is part of the synthetic library. Target/link technology DB files
-# are supplied by common_db.yaml through run_de(library_files).
-set_app_var synthetic_library "dw_foundation.sldb"
-if {[llength $run_de(library_files)] > 0} {
-    set_app_var target_library $run_de(library_files)
-    set_app_var link_library \
-        [concat "*" $run_de(library_files) $synthetic_library]
-} else {
-    set_app_var link_library [list "*" $synthetic_library]
+# Legacy manifests and saved contexts have a single list of mapping libraries.
+if {![info exists run_de(target_library)]} {
+    set run_de(target_library) $run_de(library_files)
+    set run_de(other_library) {}
 }
+
+# Keep IO, memory and hard IP available for linking only.
+set_app_var synthetic_library "dw_foundation.sldb"
+if {[llength $run_de(target_library)] > 0} {
+    set_app_var target_library $run_de(target_library)
+}
+set_app_var link_library \
+    [concat "*" $run_de(target_library) $run_de(other_library) $synthetic_library]
 
 run_de::optional_source $run_de(dont_use_cell_tcl) "dont-use cell Tcl"
 

@@ -35,22 +35,27 @@ def _resolve_waiver(config: Config, design: str) -> str:
     value = config.flow.get("waiver_path", "")
     if not value:
         return ""
-    return _optional_file(config.path_value(value) / f"{design}.awl")
+    directory = config.path_value(value)
+    for suffix in (".awl", ".swl"):
+        path = directory / f"{design}{suffix}"
+        if path.is_file():
+            return str(path)
+    return ""
 
 
-def _resolve_libraries(config: Config) -> list[str]:
-    """Resolve SpyGlass Liberty files or the shared DC/Formality DB files."""
+def _resolve_libraries(config: Config) -> dict[str, list[str]]:
+    """Resolve library lists for the selected tool's Tcl context."""
     tool_name = config.flow["tool"]
     if tool_name == "spyglass":
         manifest_key = "spyglass_lib_file"
     elif tool_name in ("dc", "formality"):
         manifest_key = "common_db_file"
     else:
-        return []
+        return {"library_files": []}
 
     manifest = config.path_value(config.project[manifest_key])
     if not manifest.is_file():
-        return []
+        return {"library_files": []}
     try:
         data = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
@@ -58,10 +63,37 @@ def _resolve_libraries(config: Config) -> list[str]:
     if not isinstance(data, Mapping):
         raise ConfigError(f"Library manifest must be a YAML mapping: {manifest}")
 
-    values = data.get("libraries", [])
+    grouped = "target_library" in data or "other_library" in data
+    if tool_name == "spyglass" or not grouped:
+        files = _library_paths(manifest, tool_name, data, "libraries")
+        return {"library_files": files}
+
+    if "libraries" in data:
+        raise ConfigError(
+            f"Cannot mix 'libraries' with 'target_library' or 'other_library' in {manifest}"
+        )
+    targets = _library_paths(manifest, tool_name, data, "target_library")
+    others = _library_paths(manifest, tool_name, data, "other_library")
+    overlap = set(targets).intersection(others)
+    if overlap:
+        raise ConfigError(
+            f"DB listed in both 'target_library' and 'other_library' in {manifest}: "
+            + ", ".join(sorted(overlap))
+        )
+    return {
+        "target_library": targets,
+        "other_library": others,
+        "library_files": targets + others,
+    }
+
+
+def _library_paths(
+    manifest: Path, tool_name: str, data: Mapping[str, Any], key: str
+) -> list[str]:
+    values = data.get(key, [])
     if not isinstance(values, list) or any(not isinstance(item, str) for item in values):
         raise ConfigError(
-            f"Library manifest 'libraries' entry must be a list of paths: {manifest}"
+            f"Library manifest '{key}' entry must be a list of paths: {manifest}"
         )
 
     result: list[str] = []
@@ -181,7 +213,7 @@ def write_context(
         "filelists": [str(path) for path in filelists],
         "defines": _resolve_defines(config),
         "black_boxes": black_boxes,
-        "library_files": _resolve_libraries(config),
+        **_resolve_libraries(config),
     }
 
     lines = [

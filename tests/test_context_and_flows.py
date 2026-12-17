@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,7 +6,7 @@ from unittest import mock
 
 from deflow import context, flows, runner
 from deflow.cli import build_parser
-from deflow.config import Config, ConfigError
+from deflow.config import Config, ConfigError, load_config
 
 
 def make_lint_config(root: Path) -> Config:
@@ -95,6 +96,62 @@ class ContextAndFlowTests(unittest.TestCase):
         self.assertNotIn("run_goal", text)
         self.assertNotIn("new_project", text)
 
+    def test_spyglass_waiver_selection_and_read_type(self):
+        try:
+            import tkinter
+        except ImportError:
+            self.skipTest("Python Tcl runtime is unavailable")
+
+        scripts = Path(__file__).resolve().parents[1] / "tcl" / "spyglass"
+        cases = (
+            ((), []),
+            (("top.swl",), [("waiver", "top.swl")]),
+            (("top.awl",), [("awl", "top.awl")]),
+            (("top.swl", "top.awl"), [("awl", "top.awl")]),
+        )
+        for make_config in (make_lint_config, make_cdc_config):
+            for filenames, expected in cases:
+                with (
+                    self.subTest(flow=make_config.__name__, files=filenames),
+                    tempfile.TemporaryDirectory() as root,
+                ):
+                    config = make_config(Path(root))
+                    waiver_dir = config.path_value(config.flow["waiver_path"])
+                    waiver_dir.mkdir()
+                    (waiver_dir / "other.swl").touch()
+                    for filename in filenames:
+                        (waiver_dir / filename).touch()
+
+                    runtime = runner.prepare_runtime(config, "top")
+                    context.write_context(config, runtime, "top", [], [], gui=True)
+                    env = {
+                        "RUN_DE_CONTEXT": str(runtime.context_file),
+                        "SPYGLASS_HOME": root,
+                    }
+                    with mock.patch.dict(os.environ, env):
+                        tcl = tkinter.Tcl()
+                        tcl.eval("""
+                            foreach cmd {current_project set_option set_parameter
+                                         link_design current_methodology
+                                         write_report save_project} { proc $cmd args {} }
+                            proc new_project args { set ::scope project }
+                            proc current_goal {goal args} { set ::scope $goal }
+                            proc run_goal {} { lappend ::ran_goals $::scope }
+                        """)
+                        reads = []
+                        tcl.createcommand(
+                            "read_file",
+                            lambda *args: reads.append((tcl.getvar("::scope"), *args)),
+                        )
+                        tcl.call("source", str(scripts / f"{config.flow_name}.tcl"))
+                        self.assertEqual(len(tcl.splitlist(tcl.getvar("ran_goals"))), 4)
+
+                    expected_reads = [
+                        ("project", "-type", file_type, str(waiver_dir / name))
+                        for file_type, name in expected
+                    ]
+                    self.assertEqual(reads, expected_reads)
+
     def test_spyglass_context_loads_liberty_list(self):
         with tempfile.TemporaryDirectory() as root:
             root_path = Path(root)
@@ -126,6 +183,88 @@ class ContextAndFlowTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ConfigError, "SpyGlass.*Liberty"):
                 context.write_context(config, runtime, "top", [filelist], [])
+
+    def test_dc_maps_only_target_dbs_and_formality_reads_both_groups(self):
+        try:
+            import tkinter
+        except ImportError:
+            self.skipTest("Python Tcl runtime is unavailable")
+
+        with (
+            tempfile.TemporaryDirectory() as root,
+            mock.patch.dict(os.environ, {"PROJ_ROOT": root, "PRJ_CODE": "test"}),
+        ):
+            syn = load_config("syn")
+            manifest = syn.path_value(syn.project["common_db_file"])
+            manifest.parent.mkdir(parents=True)
+            std = manifest.parent / "std cell.db"
+            io = Path(root).resolve() / "io.db"
+            ram = manifest.parent / "ram.db"
+            for db in (std, io, ram):
+                db.touch()
+            manifest.write_text(
+                "target_library: ['std cell.db']\n"
+                "other_library: ['${PROJ_ROOT}/io.db', ram.db]\n",
+                encoding="utf-8",
+            )
+
+            for config in (syn, load_config("fm")):
+                with self.subTest(flow=config.flow_name):
+                    runtime = runner.prepare_runtime(config, "top")
+                    context.write_context(config, runtime, "top", [], [])
+                    os.environ["RUN_DE_CONTEXT"] = str(runtime.context_file)
+                    tcl = tkinter.Tcl()
+                    # Stop each real entry script immediately after library setup.
+                    tcl.eval("""
+                        foreach cmd {set_svf set_host_options get_lib_cells set_dont_use
+                                     set_mismatch_message_filter set_host_option} {
+                            proc $cmd args {}
+                        }
+                        proc shell_is_in_topographical_mode {} {return 0}
+                        proc set_app_var {name value} {set ::$name $value}
+                        proc define_design_lib args {return -code return}
+                        proc read_db {files} {
+                            set ::fm_dbs $files
+                            return -code return
+                        }
+                    """)
+                    tcl.call("source", str(config.path_value(config.flow["script"])))
+                    all_dbs = (str(std), str(io), str(ram))
+                    if config.flow_name == "syn":
+                        self.assertEqual(
+                            tcl.splitlist(tcl.getvar("target_library")), (str(std),)
+                        )
+                        self.assertEqual(
+                            tcl.splitlist(tcl.getvar("link_library")),
+                            ("*", *all_dbs, "dw_foundation.sldb"),
+                        )
+                    else:
+                        self.assertEqual(tcl.splitlist(tcl.getvar("fm_dbs")), all_dbs)
+
+    def test_invalid_db_groups_are_rejected_before_launch(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            mock.patch.dict(os.environ, {"PROJ_ROOT": root}),
+        ):
+            config = load_config("syn")
+            manifest = config.path_value(config.project["common_db_file"])
+            manifest.parent.mkdir(parents=True)
+            (manifest.parent / "std.db").touch()
+            (manifest.parent / "io.lib").touch()
+            runtime = runner.prepare_runtime(config, "top")
+            for entry, error in (
+                ("libraries: [std.db]", "Cannot mix"),
+                ("other_library: [./std.db]", "both 'target_library' and 'other_library'"),
+                ("other_library: io.db", "other_library.*list"),
+                ("other_library: [io.lib]", "Synopsys .db"),
+                ("other_library: [missing.db]", "Library file not found"),
+            ):
+                with self.subTest(entry=entry):
+                    manifest.write_text(
+                        f"target_library: [std.db]\n{entry}\n", encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(ConfigError, error):
+                        context.write_context(config, runtime, "top", [], [])
 
     def test_dc_and_formality_contexts_share_db_list(self):
         with tempfile.TemporaryDirectory() as root:

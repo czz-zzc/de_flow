@@ -89,17 +89,22 @@ flows:
     script: "${RUN_DE_HOME}/tcl/spyglass/lint.tcl"
 ```
 
-库清单使用 YAML：
+`project.common_db_file` 指向 DC 和 Formality 共用的 `common_db.yaml`。按用途将 `.db` 分成两组。
 
 ```yaml
-libraries:
-  - "/path/to/library"
+target_library:
+  - "../../../pdk/db/stdcell_ss.db"
+other_library:
+  - "../../../pdk/db/io_ss.db"
+  - "../../../pdk/db/sram_ss.db"
 ```
 
-- `spyglass_lib.yaml`：SpyGlass 使用 `.lib` 或 `.lib.gz`。
-- `common_db.yaml`：DC 和 Formality 使用 `.db`。
+- DC 只用 `target_library` 中的标准单元库做 RTL 映射。将 IO、Memory、硬核 IP 放在 `other_library`，避免 IO 库的 TIE0 等单元参与映射。没有这类库时可写 `other_library: []`。
+- DC 的 `link_library` 依次包含 `*`、`target_library`、`other_library` 和 `dw_foundation.sldb`。Formality 按相同的 DB 顺序读取两组库。
+- 旧清单中的 `libraries` 仍全部用于映射。迁移时将其拆成上述两组。混用新旧字段或将同一 DB 放入两组都会报错。
+- SpyGlass 在 `spyglass_lib.yaml` 的 `libraries` 列表中配置 `.lib` 或 `.lib.gz`。
 
-相对路径以清单文件所在目录为基准。清单不存在时跳过库加载；清单存在但库文件不存在时直接报错。
+相对路径以清单文件所在目录为基准。清单不存在时跳过库加载。清单中列出的库文件不存在时直接报错。
 
 ## Filelist 规则
 
@@ -186,7 +191,7 @@ run_de lint -d top_module
 - `project.common_file`
 - `spyglass_lib.yaml`
 - `flows.lint.defines`
-- 可选 waiver：`<flows.lint.waiver_path>/<design>.awl`
+- 可选 waiver：在 `flows.lint.waiver_path` 中优先读取 `<design>.awl`，找不到时读取 `<design>.swl`。
 - 可选 custom policy：`flows.lint.custom_policy_file`
 
 输出：
@@ -229,7 +234,7 @@ run_de cdc -d top_module -gui
 - `spyglass_lib.yaml`
 - `flows.cdc.defines`
 - 可选 SDC：`<project.sdc_path>/<design>.sdc`
-- 可选 waiver：`<flows.cdc.waiver_path>/<design>.awl`
+- 可选 waiver：在 `flows.cdc.waiver_path` 中优先读取 `<design>.awl`，找不到时读取 `<design>.swl`。
 - 可选 custom policy：`flows.cdc.custom_policy_file`
 
 输出按 CDC goal 分目录生成：

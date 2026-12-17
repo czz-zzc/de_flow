@@ -1,5 +1,10 @@
 # Design Compiler 和 Formality 共用的 DB 清单。
 # 相对路径以本文件所在目录为基准。
 
-libraries:
+# DC 可用于 RTL 映射的标准单元库。
+target_library:
   - "../../../pdk/db/stdcell_ss.db"
+
+# IO、Memory 和硬核 IP 仅用于链接，Formality 会读取两组库。
+# 例如 other_library: ["../../../pdk/db/io_ss.db", "../../../pdk/db/sram_ss.db"]
+other_library: []

@@ -289,7 +289,9 @@ set run_de(svf_file) "/project/build/dc/.../outputs/cpu_top_syn.svf"
 set run_de(filelists) [list "/project/filelist/cpu_top.f" "/project/filelist/common.f"]
 set run_de(defines) [list "TSMC_28HPC" "SYNTHESIS"]
 set run_de(black_boxes) [list "memory"]
-set run_de(library_files) [list "/pdk/db/stdcell.db"]
+set run_de(target_library) [list "/pdk/db/stdcell.db"]
+set run_de(other_library) [list "/pdk/db/io.db"]
+set run_de(library_files) [list "/pdk/db/stdcell.db" "/pdk/db/io.db"]
 ```
 
 当前字段：
@@ -305,7 +307,9 @@ set run_de(library_files) [list "/pdk/db/stdcell.db"]
 | `filelists` | RTL filelist 列表 |
 | `defines` | 宏定义 |
 | `black_boxes` | black-box 模块 |
-| `library_files` | 当前工具使用的库文件 |
+| `target_library` | 分组 DB 清单中允许 DC 映射的库 |
+| `other_library` | 分组 DB 清单中仅供 DC 链接的库 |
+| `library_files` | SpyGlass 的 Liberty 列表，或 DC/Formality 的完整 DB 列表 |
 | `sdc_file` | 当前设计 SDC |
 | `waiver_file` | SpyGlass waiver 路径，优先选用 `<design>.awl`，其次为 `<design>.swl`，均缺失时为空 |
 | `custom_policy_file` | SpyGlass custom policy |
@@ -354,7 +358,8 @@ write_report
 规则：
 
 - SpyGlass 读取 `project.spyglass_lib_file`，只接受 `.lib` 和 `.lib.gz`。
-- DC/Formality 读取 `project.common_db_file`，只接受 `.db`。
+- DC/Formality 读取 `project.common_db_file`，只接受 `.db`。按 `target_library`、`other_library` 的顺序合并为 `library_files`，供 Formality 的 `read_db` 使用。
+- 旧版 `libraries` 清单沿用全部参与映射的行为。新旧字段混用或两组包含相同的 DB 路径时，启动工具前报错。
 - 清单不存在则返回空列表。
 - 清单存在但库文件不存在或扩展名错误则报错。
 
@@ -421,7 +426,7 @@ RUN_DE_IMPL_NETLIST
 2. 设置语言和公共选项。
 3. CDC 时设置 SDC/clock 相关参数。
 4. 读取 define、filelist、library。
-5. 读取 SDC、black-box、methodology、policy、waiver。
+5. 处理 SDC 和 black-box，在选择 `Design_Read` 前加载项目级 waiver，再执行 `link_design` 并加载 methodology 和 policy。
 6. 逐个执行 goal。
 7. 每个 goal 后单独生成一套报告。
 8. `save_project`。
@@ -450,7 +455,7 @@ tcl/dc/syn.tcl
 - 设置 host cores。
 - 设置 bus naming。
 - 设置 DesignWare synthetic library。
-- 设置 target/link library。
+- DC 映射只使用 `target_library`。`link_library` 按 `*`、`target_library`、`other_library`、`synthetic_library` 的顺序设置。
 - source dont-use hook。
 - analyze/elaborate/link RTL。
 - 写 GTECH 和 uniquified GTECH 快照。

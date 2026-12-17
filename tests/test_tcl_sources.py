@@ -32,10 +32,23 @@ class TclSourceTests(unittest.TestCase):
             with self.subTest(path=relative):
                 interpreter.call("source", str(path))
 
-    def test_spyglass_handle_large_bus_is_lint_only(self):
+    def test_spyglass_handle_large_bus_is_limited_to_supported_goals(self):
         source = (TCL_ROOT / "spyglass" / "common.tcl").read_text(encoding="utf-8")
-        self.assertIn('if {$kind eq "lint"}', source)
+        self.assertIn('if {$goal in {', source)
+        self.assertIn("lint/lint_rtl", source)
+        self.assertIn("lint/lint_turbo_rtl", source)
         self.assertIn("set_parameter handle_large_bus yes", source)
+
+    def test_lint_entrypoint_contains_all_lint_goals(self):
+        source = (TCL_ROOT / "spyglass" / "lint.tcl").read_text(encoding="utf-8")
+        for goal in (
+            "lint/lint_rtl",
+            "lint/lint_turbo_rtl",
+            "lint/lint_functional_rtl",
+            "lint/lint_abstract",
+        ):
+            with self.subTest(goal=goal):
+                self.assertIn(goal, source)
 
     def test_spyglass_reports_are_written_per_goal(self):
         source = (TCL_ROOT / "spyglass" / "common.tcl").read_text(encoding="utf-8")
